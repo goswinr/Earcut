@@ -697,6 +697,18 @@ runTest "lastDeviation is reset by an input with fewer than three points" (fun (
     assertEqual 0.0 (lastDeviation()) "lastDeviation reset: zero after"
 )
 
+runTest "earcutWithDeviation returns the triangles with their own deviation" (fun () ->
+    let square = [| 0.0; 0.0; 10.0; 0.0; 10.0; 10.0; 0.0; 10.0 |]
+    let selfIntersecting = [| 0.0; 0.0; 10.0; 10.0; 10.0; 0.0; 0.0; 20.0 |]
+    let good = earcutWithDeviation(square, null, 2)
+    let bad = earcutWithDeviation(selfIntersecting, null, 2)
+    earcut(square, null, 2) |> ignore // must not affect the results above
+    assertDeepEqual (earcut(square, null, 2)) good.triangles "earcutWithDeviation: triangles of a square" &&
+    assertEqual 0.0 good.deviation "earcutWithDeviation: deviation of a square" &&
+    assertDeepEqual (earcut(selfIntersecting, null, 2)) bad.triangles "earcutWithDeviation: triangles of a self-intersecting ring" &&
+    assertOk (bad.deviation > 0.1) "earcutWithDeviation: deviation of a self-intersecting ring"
+)
+
 #if !FABLE_COMPILER
 runTest "lastDeviation is kept per thread" (fun () ->
     let square = [| 0.0; 0.0; 10.0; 0.0; 10.0; 10.0; 0.0; 10.0 |]

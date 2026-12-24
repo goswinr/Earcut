@@ -226,6 +226,14 @@ if Earcut.lastDeviation() > 1e-10 then printfn "self-intersecting or otherwise i
 Call it right after `earcut`, as the next call overwrites the result. This includes calls made by the convenience wrappers. <br>
 On .NET the result is kept per thread, so read it on the thread that called `earcut`, without an `await` in between.
 
+`Earcut.earcutWithDeviation` avoids both pitfalls by returning the triangles and their deviation together:
+
+```fsharp
+let result = Earcut.earcutWithDeviation(vertices, holes, dimensions)
+if result.deviation > 1e-10 then printfn "self-intersecting or otherwise invalid"
+let triangles = result.triangles
+```
+
 ## Input validation with `validate`
 
 The original JS library does not validate its input. This F# port adds an optional `validate` function

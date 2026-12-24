@@ -6,13 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 The first three digits of the version number correspond to the original Mapbox Earcut version (e.g. `3.2.42` = original Earcut 3.2.4),
 while the last digits indicate the release number of this F# port. So the version numbers do not follow Semantic Versioning.
+The first release for an original version ending in `.0` has no extra digit (`3.3.0`), because NuGet shortens `3.3.01` to `3.3.1`.
 
-## [Unreleased]
+## [3.3.0] - 2026-12-24
 ### Added
 - `lastDeviation()` returns the deviation of the last `earcut` call at almost no cost, because the areas are summed up during triangulation, porting Mapbox Earcut commit [e073001](https://github.com/mapbox/earcut/commit/e073001246c0f962745a9db64043ff69366d0ce2). On .NET the result is kept per thread.
+- `earcutWithDeviation` returns the triangles and their deviation together, so no other `earcut` call or thread switch can get in between. It is not in the original.
 - The upstream `lastDeviation` and far-from-origin tests in both the .NET and Fable/JS test suites.
 ### Changed
 - Port of Mapbox Earcut version 3.3.0. Upstream 3.2.5 has no further changes, its fixes were already ported in 3.2.42. Triangulation results are unchanged on all fixtures.
+- The .NET test suite now runs in CI too, and has to pass before a release is published.
 ### Fixed
 - `deviation` no longer reports a big roundoff error for small polygons far from the origin, porting the same commit. The ring areas in `validate` and the winding check in `earcut` use the more precise formula too.
 

@@ -5,7 +5,7 @@ import {Worker} from 'node:worker_threads';
 import fs from 'fs';
 
 // import earcut, {flatten, deviation, lastDeviation, refine} from '../mapbox-earcut/src/earcut.js'; // original JS version
-import {earcut, flatten, deviation, lastDeviation, refine, validate, earcutTriangles} from '../Earcut.fs.js'; // F# to JS version
+import {earcut, flatten, deviation, lastDeviation, earcutWithDeviation, refine, validate, earcutTriangles} from '../Earcut.fs.js'; // F# to JS version
 import {readTilesFixture} from './bench/tiles-fixture.js';
 
 const expected = JSON.parse(fs.readFileSync(new URL('expected.json', import.meta.url)));
@@ -442,6 +442,17 @@ test('lastDeviation is reset by an input with fewer than three points', () => {
     assert.ok(lastDeviation() > 0.1);
     earcut([], null, 2);
     assert.equal(lastDeviation(), 0);
+});
+
+test('earcutWithDeviation returns the triangles with their own deviation', () => {
+    const square = [0, 0, 10, 0, 10, 10, 0, 10], selfIntersecting = [0, 0, 10, 10, 10, 0, 0, 20];
+    const good = earcutWithDeviation(square, null, 2);
+    const bad = earcutWithDeviation(selfIntersecting, null, 2);
+    earcut(square, null, 2); // must not affect the results above
+    assert.deepEqual(good.triangles, earcut(square, null, 2));
+    assert.equal(good.deviation, 0);
+    assert.deepEqual(bad.triangles, earcut(selfIntersecting, null, 2));
+    assert.ok(bad.deviation > 0.1);
 });
 
 test('validate accepts well-formed input', () => {

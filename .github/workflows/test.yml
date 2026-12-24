@@ -36,3 +36,6 @@ jobs:
 
       - name: Run tests JS
         run: node Test/test.js
+
+      - name: Run tests .NET
+        run: dotnet fsi Test/test.fsx

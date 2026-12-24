@@ -1271,6 +1271,17 @@ let lastDeviation() : float =
     let ws = getWorkspace()
     if ws.earsArea = ws.ringsArea then 0.0 else abs((ws.earsArea - ws.ringsArea) / ws.ringsArea)
 
+/// <summary>Triangulates a polygon like <c>earcut</c> and returns the triangles together with their deviation,
+/// so that no later <c>earcut</c> call or thread switch can get in between. Not in upstream.</summary>
+/// <param name="vertices">A flat array of vertex coordinates, see <c>earcut</c>.</param>
+/// <param name="holeIndices">An array of hole starting indices in the points array, or <c>null</c>, see <c>earcut</c>.</param>
+/// <param name="dimensions">The number of coordinates per vertex in the vertices array, see <c>earcut</c>.</param>
+/// <returns>An anonymous record with the triangle indices as returned by <c>earcut</c>,
+/// and the deviation as returned by <c>lastDeviation</c>.</returns>
+let earcutWithDeviation(vertices: array<float>, holeIndices: array<int>, dimensions: int) =
+    let triangles = earcut(vertices, holeIndices, dimensions)
+    {| triangles = triangles; deviation = lastDeviation() |}
+
 
 
 /// Utility function to turn a polygon in a multi-dimensional array form (e.g. as in GeoJSON) into a form Earcut accepts
