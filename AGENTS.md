@@ -42,8 +42,8 @@ There are two parallel test suites; when porting an upstream test, add it to bot
   `dimensions` explicitly (`earcut(vertices, holes, 2)`); `refine` takes `dim` explicitly too.
 - [Test/test.fsx](Test/test.fsx) is the .NET port of the same tests, run with `dotnet fsi`. It
   `#load`s `Earcut.fs` directly, so it needs no prior build. It is not part of the Fable build;
-  thread-based tests are wrapped in `#if !FABLE_COMPILER`. It adds two .NET-only tests: nested
-  splits on a 256 KB stack and concurrent `earcut`/`refine` calls.
+  thread-based tests are wrapped in `#if !FABLE_COMPILER`. It adds three .NET-only tests: nested
+  splits on a 256 KB stack, concurrent `earcut`/`refine` calls and `lastDeviation` per thread.
 
 CI: [test.yml](.github/workflows/test.yml) runs only the JS suite (`dotnet fable --noCache` then
 `node Test/test.js`), [build.yml](.github/workflows/build.yml) only compiles the .NET library.
@@ -92,8 +92,8 @@ command fails with `dotnet: command not found`, wait and retry rather than reins
 - Correctness is checked via `Earcut.deviation` (relative area mismatch between triangulation
   and polygon), not exact triangle equality, because the algorithm trades correctness for speed.
 - Tests that do not come from upstream sit at the end of both files: the merge order of tied
-  holes, `validate` and `earcutTriangles`. The inline wrappers `earcutTrianglesFromMembersxy/XY`
-  are not emitted to JS, so only `test.fsx` covers them.
+  holes, `validate`, `earcutTriangles` and the reset of `lastDeviation`. The inline wrappers
+  `earcutTrianglesFromMembersxy/XY` are not emitted to JS, so only `test.fsx` covers them.
 - `Test/draw-in-Rhino*.fsx` and `Test/test-and-draw-in-Rhino.fsx` are manual visual-debugging
   scripts for Rhino with hard-coded local paths. They are not part of either suite. The `FAIL`
   list at the top of the latter describes old runs inside Rhino, not expected failures.
@@ -132,7 +132,7 @@ Fable, and passes it down as `ws`. This is what makes `earcut` and `refine` thre
 - When porting upstream code that adds module-level state, add a `Workspace` field instead. Never
   add a module-level `mutable`.
 - State left behind by a call must be reset at the start of the next one (see `steiners.Clear()`,
-  `ws.numBlocks <- 0`, the `gen` stamp in `refine`), as in upstream.
+  `ws.numBlocks <- 0`, `ws.ringsArea <- 0.0`, the `gen` stamp in `refine`), as in upstream.
 
 ### How upstream idioms map to the port
 
@@ -183,8 +183,9 @@ switch for this, so indexing goes through the internal `Arr` (arrays), `ILst` (`
   `float[]`, ...). The wrappers above likewise take any `IList` of points and of holes.
 - `validate(vertices, holeIndices, dimensions)` - throws `ArgumentException` on malformed input
   (NaN/Infinity, wrong length, bad hole ordering, holes larger than outer ring, etc.).
-- `deviation(...)` - triangulation correctness metric. `flatten(data)` - GeoJSON-shaped nested
-  array → `{| vertices; holes; dimensions |}`.
+- `deviation(...)` - triangulation correctness metric. `lastDeviation()` - the same for the last
+  `earcut` call on this thread, from the areas summed up in `ws.ringsArea` / `ws.earsArea`.
+- `flatten(data)` - GeoJSON-shaped nested array → `{| vertices; holes; dimensions |}`.
 
 Everything else in the file is `internal`. `earcut` and `refine` do not validate: malformed input
 (an empty hole, a hole index past the end, an odd coordinate count) throws

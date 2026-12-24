@@ -2,10 +2,10 @@
 
 // https://github.com/mapbox/earcut
 
-// https://github.com/mapbox/earcut/blob/934e54d8bed85387330b7acaa5d2f5ba30a460a3/src/earcut.js
+// https://github.com/mapbox/earcut/blob/90f0e763296627bc61213999a7595b5ee0492144/src/earcut.js
 
 
-// v3.2.4 with all commits up to 934e54d from 2026-10-23
+// v3.3.0 from 2026-12-22
 
 // earcut.js is Copyright (c) 2026, Mapbox and ISC licensed, see LICENSE.md
 
@@ -201,6 +201,10 @@ type internal Workspace = {
     // set by filterPoints when it removes nodes; read by earcutLinked's stall handler
     mutable filteredOut: bool
 
+    // doubled areas of the rings (minus holes) and the triangles, summed up during triangulation for lastDeviation
+    mutable ringsArea: float
+    mutable earsArea: float
+
     // see the block-bbox index comment above K
     mutable blockBBox: float[] // [minX,minY,maxX,maxY] per block
     mutable numBlocks: int
@@ -233,6 +237,8 @@ let internal createWorkspace() : Workspace = {
     steiners = HashSet<Node>(HashIdentity.Reference)
     splitStack = ResizeArray<Node>()
     filteredOut = false
+    ringsArea = 0.0
+    earsArea = 0.0
     blockBBox = [||]
     numBlocks = 0
     blockHead = [||]
@@ -600,20 +606,26 @@ let internal indexCurve(ws: Workspace, start: Node, minX: float, minY: float, in
             ResizeArr.setIdx i (Unchecked.defaultof<Node>) ws.sortBuf
 
 let inline internal signedArea(data: array<float>, start: int, end_: int, dim: int) : float =
+    // measure y from the ring itself to avoid big roundoff far from the origin
+    // (the guard is not in upstream: on .NET reading the first point of an empty ring would throw)
+    let y0 = if start < end_ then Arr.getIdx (start + 1) data else 0.0
     let mutable sum = 0.0
     let mutable i = start
     let mutable j = end_ - dim
     while i < end_ do
-        sum <- sum + (Arr.getIdx j data - Arr.getIdx i data) * (Arr.getIdx (i + 1) data + Arr.getIdx (j + 1) data)
+        sum <- sum + (Arr.getIdx j data - Arr.getIdx i data) * ((Arr.getIdx (i + 1) data - y0) + (Arr.getIdx (j + 1) data - y0))
         j <- i
         i <- i + dim
     sum
 
 // create a circular doubly linked list from polygon points in the specified winding order
-let internal linkedList(data: array<float>, start: int, end_: int, dim: int, clockwise: bool) : Node =
+let internal linkedList(ws: Workspace, data: array<float>, start: int, end_: int, dim: int, clockwise: bool) : Node =
     let mutable last = Unchecked.defaultof<Node>
 
-    if clockwise = (signedArea(data, start, end_, dim) > 0.0) then
+    let sum = signedArea(data, start, end_, dim)
+    ws.ringsArea <- ws.ringsArea + (if clockwise then abs sum else -(abs sum)) // only the outer ring is clockwise
+
+    if clockwise = (sum > 0.0) then
         let mutable i = start
         while i < end_ do
             last <- insertNode(i / dim, Arr.getIdx i data, Arr.getIdx (i + 1) data, last)
@@ -780,6 +792,7 @@ let internal cureLocalIntersections(ws: Workspace, start: Node, triangles: Resiz
             triangles.Add(a.i)
             triangles.Add(p.i)
             triangles.Add(b.i)
+            ws.earsArea <- ws.earsArea + abs (area(a, p, b))
 
             // remove two nodes involved
             removeNode(p)
@@ -835,6 +848,7 @@ let internal earcutLinked(ws: Workspace, ear: Node, triangles: ResizeArray<int>,
     // a strictly convex ring has no vertex that could block an ear, so skip the point checks until a candidate fails;
     // without this, a big convex ring is cut as one fan of long triangles and each hashed check scans O(n) points
     let mutable convex = invSize <> 0.0 && isConvex(ear)
+    let mutable sum = 0.0 // summed up locally because writing a Workspace field for each ear is slower
     let mutable continueLoop = true
 
     // iterate through ears, slicing them one by one
@@ -842,12 +856,14 @@ let internal earcutLinked(ws: Workspace, ear: Node, triangles: ResizeArray<int>,
         let prev = ear.prev
         let next = ear.next
 
-        if area(prev, ear, next) < 0.0 &&
+        let earArea = area(prev, ear, next)
+        if earArea < 0.0 &&
             (convex || (if invSize <> 0.0 then isEarHashed(ear, minX, minY, invSize) else isEar(ear))) then
             // cut off the triangle
             triangles.Add(prev.i)
             triangles.Add(ear.i)
             triangles.Add(next.i)
+            sum <- sum - earArea
 
             removeNode(ear)
             ear <- next
@@ -873,6 +889,8 @@ let internal earcutLinked(ws: Workspace, ear: Node, triangles: ResizeArray<int>,
                     // as a last resort, try splitting the remaining polygon into two
                     splitEarcut(ws, ear)
                     continueLoop <- false
+
+    ws.earsArea <- ws.earsArea + sum
 
 let internal compareXYSlope(a: Node) (b: Node) : int =
     let mutable result = a.x - b.x
@@ -1020,7 +1038,7 @@ let internal eliminateHoles(ws: Workspace, data: array<float>, holeIndices: arra
     for i = 0 to holeIndices.Length - 1 do
         let start = Arr.getIdx i holeIndices * dim
         let end_ = if i < holeIndices.Length - 1 then Arr.getIdx (i + 1) holeIndices * dim else data.Length
-        let list = linkedList(data, start, end_, dim, false)
+        let list = linkedList(ws, data, start, end_, dim, false)
         if list === list.next then
             steiners.Add(list) |> ignore
         queue.Add(getLeftmost(list))
@@ -1073,16 +1091,18 @@ let earcut(vertices: array<float>, holeIndices: array<int>, dimensions: int) : R
     if dimensions < 2 then
         raise (System.ArgumentException $"Earcut.earcut: dimensions must be at least 2, but got {dimensions}.")
     let triangles = ResizeArray<int>()
+    let ws = getWorkspace()
+    ws.ringsArea <- 0.0
+    ws.earsArea <- 0.0
     if vertices.Length < dimensions * 3 then
         triangles
     else
-        let ws = getWorkspace()
         let steiners = ws.steiners
         let hasHoles =  not (obj.ReferenceEquals(holeIndices, null))  && holeIndices.Length > 0
         let outerLen = if hasHoles then Arr.getIdx 0 holeIndices * dimensions else vertices.Length
         if steiners.Count > 0 then steiners.Clear()
 
-        let mutable outerNode = linkedList(vertices, 0, outerLen, dimensions, true)
+        let mutable outerNode = linkedList(ws, vertices, 0, outerLen, dimensions, true)
 
         if isNull outerNode || outerNode.next === outerNode.prev then
             triangles
@@ -1237,6 +1257,19 @@ let deviation(vertices: array<float>, holeIndices: array<int>, dim: int, triangl
         else
             1.0
     else abs((trianglesArea - polygonArea) / polygonArea)
+
+/// <summary>Returns the <c>deviation</c> of the last <c>earcut</c> call.
+/// It is almost free, since the areas are summed up during triangulation, but the next call overwrites it.
+/// This includes calls made by the <c>earcutTriangles*</c> wrappers. <c>refine</c> does not affect it.
+/// Unlike <c>deviation</c>, it does not allow for roundoff if there are no triangles,
+/// and ignores holes if the outer ring collapses to a point or a line.</summary>
+/// <remarks>On .NET the result is kept per thread: call this on the same thread as <c>earcut</c>, right after it
+/// and without an <c>await</c> in between. It returns 0.0 on a thread that has not called <c>earcut</c> yet.</remarks>
+/// <returns>The relative difference between the polygon area and its triangulation area
+/// (0.0 means they match, 0.5 means 50% off).</returns>
+let lastDeviation() : float =
+    let ws = getWorkspace()
+    if ws.earsArea = ws.ringsArea then 0.0 else abs((ws.earsArea - ws.ringsArea) / ws.ringsArea)
 
 
 
