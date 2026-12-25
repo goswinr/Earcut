@@ -11,7 +11,7 @@ Times are in milliseconds, lower is better.
 
 | Build | Code |
 |---|---|
-| Original JS | [mapbox/earcut](https://github.com/mapbox/earcut) at [934e54d](https://github.com/mapbox/earcut/commit/934e54d8bed85387330b7acaa5d2f5ba30a460a3), the commit this port follows |
+| Original JS | [mapbox/earcut](https://github.com/mapbox/earcut) at [934e54d](https://github.com/mapbox/earcut/commit/934e54d8bed85387330b7acaa5d2f5ba30a460a3), the commit 3.2.43 follows |
 | 3.2.43 | this port, current release (same library code as 3.2.42) |
 | 3.2.41 | this port, previous release |
 

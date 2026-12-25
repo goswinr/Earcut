@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import {Worker} from 'node:worker_threads';
 import fs from 'fs';
 
-// import earcut, {flatten, deviation, refine} from '../mapbox-earcut/src/earcut.js'; // original JS version
-import {earcut, flatten, deviation, refine, validate, earcutTriangles} from '../Earcut.fs.js'; // F# to JS version
+// import earcut, {flatten, deviation, lastDeviation, refine} from '../mapbox-earcut/src/earcut.js'; // original JS version
+import {earcut, flatten, deviation, lastDeviation, earcutWithDeviation, refine, validate, earcutTriangles} from '../Earcut.fs.js'; // F# to JS version
 import {readTilesFixture} from './bench/tiles-fixture.js';
 
 const expected = JSON.parse(fs.readFileSync(new URL('expected.json', import.meta.url)));
@@ -143,9 +143,13 @@ for (const id of Object.keys(expected.triangles)) {
             }
             const data = flatten(coords);
             const indices = earcut(data.vertices, data.holes, data.dimensions);
+            const lastErr = lastDeviation();
             const err = deviation(data.vertices, data.holes, data.dimensions, indices);
             const expectedTriangles = expected.triangles[id];
             const expectedDeviation = (rotation !== 0 && expected['errors-with-rotation'][id]) || expected.errors[id] || 0;
+
+            // sums areas in another order, so it can differ by roundoff; ignores holes if the outer ring collapses
+            if (indices.length) assert.ok(Math.abs(lastErr - err) <= 1e-12 * (1 + err), `last deviation ${lastErr}, expected ${err}`);
 
             const numTriangles = indices.length / 3;
             if (rotation === 0) {
@@ -210,6 +214,30 @@ test('nested splits do not overflow a small call stack', async () => {
     });
     assert.equal(count, 3002);
     assert.equal(dev, 0);
+});
+
+test('lastDeviation is that of the last call', () => {
+    earcut([0, 0, 10, 10, 10, 0, 0, 20], null, 2); // self-intersecting
+    assert.ok(lastDeviation() > 0.1);
+    earcut([0, 0, 10, 0, 10, 10, 0, 10], null, 2);
+    assert.equal(lastDeviation(), 0);
+    earcut([0, 0, 1, 1, 0, 0, 1, 0, 1, 1], [2], 2); // the outer ring has no area, unlike the hole
+    assert.equal(lastDeviation(), 0);
+    earcut([], null, 2);
+    assert.equal(lastDeviation(), 0);
+    earcut([0, 0, 1, 2, 2, 4, 3, 6], null, 2); // collinear
+    assert.equal(lastDeviation(), 0);
+});
+
+test('small polygon far from the origin has no big deviation from roundoff', () => {
+    const vertices = [];
+    for (let i = 0; i < 12; i++) {
+        const a = 2 * Math.PI * i / 12, r = i % 2 ? 2e-5 : 1.5e-5;
+        vertices.push(-122.4 + r * Math.cos(a), 37.7 + r * Math.sin(a));
+    }
+    const triangles = earcut(vertices, null, 2);
+    assert.ok(lastDeviation() < 1e-14);
+    assert.ok(deviation(vertices, null, 2, triangles) < 1e-14);
 });
 
 test('refine improves a bad quad diagonal', () => {
@@ -308,6 +336,7 @@ test('mvt fixture has zero deviation and refined quality', () => {
         const length = triangles.length;
         basePerimeter += trianglePerimeter(triangles, data.vertices, data.dimensions);
         const dev = deviation(data.vertices, data.holes, data.dimensions, triangles);
+        assert.equal(lastDeviation(), dev);
         if (dev !== 0) {
             if (firstIndex < 0) {
                 firstIndex = i;
@@ -405,6 +434,25 @@ test('earcut and deviation reject dimensions below 2', () => {
     assert.throws(() => earcut(square, null, 1), /dimensions must be at least 2/);
     assert.throws(() => deviation(square, null, 0, []), /dim must be at least 2/);
     assert.throws(() => deviation(square, null, 1, []), /dim must be at least 2/);
+});
+
+// The early return for fewer than three points is not in upstream, so check that it resets the areas too.
+test('lastDeviation is reset by an input with fewer than three points', () => {
+    earcut([0, 0, 10, 10, 10, 0, 0, 20], null, 2); // self-intersecting
+    assert.ok(lastDeviation() > 0.1);
+    earcut([], null, 2);
+    assert.equal(lastDeviation(), 0);
+});
+
+test('earcutWithDeviation returns the triangles with their own deviation', () => {
+    const square = [0, 0, 10, 0, 10, 10, 0, 10], selfIntersecting = [0, 0, 10, 10, 10, 0, 0, 20];
+    const good = earcutWithDeviation(square, null, 2);
+    const bad = earcutWithDeviation(selfIntersecting, null, 2);
+    earcut(square, null, 2); // must not affect the results above
+    assert.deepEqual(good.triangles, earcut(square, null, 2));
+    assert.equal(good.deviation, 0);
+    assert.deepEqual(bad.triangles, earcut(selfIntersecting, null, 2));
+    assert.ok(bad.deviation > 0.1);
 });
 
 test('validate accepts well-formed input', () => {
