@@ -137,6 +137,7 @@ for id in fixtureIds do
 
             let data = flatten coords
             let indices = earcut(data.vertices, data.holes, data.dimensions)
+            let lastErr = lastDeviation()
             let err = deviation(data.vertices, data.holes, data.dimensions, indices)
 
             let expectedTriangles = expected.triangles.[id]
@@ -164,6 +165,14 @@ for id in fixtureIds do
                 else
                     true
 
+            // sums areas in another order, so it can differ by roundoff; ignores holes if the outer ring collapses
+            let result3 =
+                if indices.Count > 0 then
+                    assertOk (abs (lastErr - err) <= 1e-12 * (1.0 + err))
+                        (sprintf "%s rotation %d: last deviation %g, expected %g" id rotation lastErr err)
+                else
+                    true
+
             // surface fixtures whose deviation is well below the recorded threshold (at least 3x),
             // so improvements after a correctness fix are visible and the threshold can be tightened;
             // for rotations, compare the worst of the three against the shared errors-with-rotation bound
@@ -176,7 +185,7 @@ for id in fixtureIds do
                 if rotation = 270 && expectedDeviation > 0.0 && maxRotated.[id] * 3.0 < expectedDeviation then
                     printfn "ℹ %s rotated: max deviation %g < recorded %g (improved)" id maxRotated.[id] expectedDeviation
 
-            result1 && result2
+            result1 && result2 && result3
         )
 
 // Test: infinite-loop
@@ -226,6 +235,30 @@ runTest "nested splits do not overflow a small call stack" (fun () ->
     assertEqual 0.0 (deviation(vertices, holes, 2, triangles)) "nested splits: deviation 0"
 )
 #endif
+
+runTest "lastDeviation is that of the last call" (fun () ->
+    let lastDeviationOf (vertices: float[]) (holes: int[]) =
+        earcut(vertices, holes, 2) |> ignore
+        lastDeviation()
+    let selfIntersecting = [| 0.0; 0.0; 10.0; 10.0; 10.0; 0.0; 0.0; 20.0 |]
+    assertOk (lastDeviationOf selfIntersecting null > 0.1) "lastDeviation: self-intersecting" &&
+    assertEqual 0.0 (lastDeviationOf [| 0.0; 0.0; 10.0; 0.0; 10.0; 10.0; 0.0; 10.0 |] null) "lastDeviation: square" &&
+    assertEqual 0.0 (lastDeviationOf [| 0.0; 0.0; 1.0; 1.0; 0.0; 0.0; 1.0; 0.0; 1.0; 1.0 |] [| 2 |]) "lastDeviation: the outer ring has no area, unlike the hole" &&
+    assertEqual 0.0 (lastDeviationOf [||] null) "lastDeviation: empty" &&
+    assertEqual 0.0 (lastDeviationOf [| 0.0; 0.0; 1.0; 2.0; 2.0; 4.0; 3.0; 6.0 |] null) "lastDeviation: collinear"
+)
+
+runTest "small polygon far from the origin has no big deviation from roundoff" (fun () ->
+    let vertices =
+        [| for i in 0 .. 11 do
+            let a = 2.0 * Math.PI * float i / 12.0
+            let r = if i % 2 = 1 then 2e-5 else 1.5e-5
+            -122.4 + r * Math.Cos a
+            37.7 + r * Math.Sin a |]
+    let triangles = earcut(vertices, null, 2)
+    assertOk (lastDeviation() < 1e-14) "small polygon far from the origin: lastDeviation" &&
+    assertOk (deviation(vertices, null, 2, triangles) < 1e-14) "small polygon far from the origin: deviation"
+)
 
 // ============================================================
 // Refine tests (port of the upstream refine unit tests)
@@ -507,6 +540,7 @@ runTest "mvt fixture has zero deviation and refined quality" (fun () ->
     let mutable refinedWorstDev = 0.0
     let mutable refinedSumDev = 0.0
     let mutable lengthChanged = 0
+    let mutable lastDiffers = 0
     let mutable basePerimeter = 0.0
     let mutable refinedPerimeter = 0.0
 
@@ -516,6 +550,7 @@ runTest "mvt fixture has zero deviation and refined quality" (fun () ->
         let length = triangles.Count
         basePerimeter <- basePerimeter + trianglePerimeter triangles data.vertices data.dimensions
         let dev = deviation(data.vertices, data.holes, data.dimensions, triangles)
+        if lastDeviation() <> dev then lastDiffers <- lastDiffers + 1
         if dev <> 0.0 then
             if firstIndex < 0 then
                 firstIndex <- i
@@ -545,6 +580,7 @@ runTest "mvt fixture has zero deviation and refined quality" (fun () ->
     assertOk (nonzero = 0)
         (sprintf "mvt fixture: %d polygons with nonzero deviation; first %d: %g, worst %d: %g, sum %g"
             nonzero firstIndex firstDev worstIndex worstDev sumDev) &&
+    assertOk (lastDiffers = 0) (sprintf "mvt fixture: %d polygons where lastDeviation differs from deviation" lastDiffers) &&
     assertOk (lengthChanged = 0) (sprintf "mvt fixture: %d refined triangulations changed triangle count" lengthChanged) &&
     assertOk (refinedNonzero = 0)
         (sprintf "mvt fixture: %d refined polygons with nonzero deviation; first %d: %g, worst %d: %g, sum %g"
@@ -651,6 +687,45 @@ runTest "earcut and deviation reject dimensions below 2" (fun () ->
     throwsArgument "deviation rejects dim 0" (fun () -> deviation(square, null, 0, ResizeArray<int>()) |> ignore) &&
     throwsArgument "deviation rejects dim 1" (fun () -> deviation(square, null, 1, ResizeArray<int>()) |> ignore)
 )
+
+// The early return for fewer than three points is not in upstream, so check that it resets the areas too.
+runTest "lastDeviation is reset by an input with fewer than three points" (fun () ->
+    earcut([| 0.0; 0.0; 10.0; 10.0; 10.0; 0.0; 0.0; 20.0 |], null, 2) |> ignore // self-intersecting
+    let before = lastDeviation()
+    earcut([||], null, 2) |> ignore
+    assertOk (before > 0.1) "lastDeviation reset: nonzero before" &&
+    assertEqual 0.0 (lastDeviation()) "lastDeviation reset: zero after"
+)
+
+runTest "earcutWithDeviation returns the triangles with their own deviation" (fun () ->
+    let square = [| 0.0; 0.0; 10.0; 0.0; 10.0; 10.0; 0.0; 10.0 |]
+    let selfIntersecting = [| 0.0; 0.0; 10.0; 10.0; 10.0; 0.0; 0.0; 20.0 |]
+    let good = earcutWithDeviation(square, null, 2)
+    let bad = earcutWithDeviation(selfIntersecting, null, 2)
+    earcut(square, null, 2) |> ignore // must not affect the results above
+    assertDeepEqual (earcut(square, null, 2)) good.triangles "earcutWithDeviation: triangles of a square" &&
+    assertEqual 0.0 good.deviation "earcutWithDeviation: deviation of a square" &&
+    assertDeepEqual (earcut(selfIntersecting, null, 2)) bad.triangles "earcutWithDeviation: triangles of a self-intersecting ring" &&
+    assertOk (bad.deviation > 0.1) "earcutWithDeviation: deviation of a self-intersecting ring"
+)
+
+#if !FABLE_COMPILER
+runTest "lastDeviation is kept per thread" (fun () ->
+    let square = [| 0.0; 0.0; 10.0; 0.0; 10.0; 10.0; 0.0; 10.0 |]
+    earcut([| 0.0; 0.0; 10.0; 10.0; 10.0; 0.0; 0.0; 20.0 |], null, 2) |> ignore // self-intersecting
+    let mutable fresh = nan
+    let mutable other = nan
+    let thread = System.Threading.Thread(fun () ->
+        fresh <- lastDeviation()
+        earcut(square, null, 2) |> ignore
+        other <- lastDeviation())
+    thread.Start()
+    thread.Join()
+    assertEqual 0.0 fresh "lastDeviation per thread: zero before the first call on a thread" &&
+    assertEqual 0.0 other "lastDeviation per thread: square on the other thread" &&
+    assertOk (lastDeviation() > 0.1) "lastDeviation per thread: not overwritten by the other thread"
+)
+#endif
 
 let validateAccepts (name: string) (vertices: float[], holes: int[], dimensions: int) =
     try

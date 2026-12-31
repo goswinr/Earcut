@@ -23,8 +23,8 @@ See the [README of the original](https://github.com/mapbox/earcut#readme) for th
 
 ## Status
 
-A port of Mapbox Earcut v3.2.4, including all later upstream commits up to
-[934e54d](https://github.com/mapbox/earcut/commit/934e54d8bed85387330b7acaa5d2f5ba30a460a3) from Oct 2026.
+A port of Mapbox Earcut v3.3.0, commit
+[90f0e76](https://github.com/mapbox/earcut/commit/90f0e763296627bc61213999a7595b5ee0492144) from Dec 2026.
 
 No dependencies, runs on .NET Standard 2.0 and JS via Fable.
 
@@ -214,6 +214,26 @@ let deviation = Earcut.deviation(vertices, holes, dimensions, triangles)
 Returns the relative difference between the total area of triangles and the area of the input polygon. <br>
 `0` means the triangulation is fully correct.
 
+`Earcut.lastDeviation()` returns the deviation of the last `earcut` call. Unlike `deviation`, it adds almost no overhead
+because the areas are summed up during triangulation, so you can use it to check every polygon,
+e.g. to find the ones that need repair:
+
+```fsharp
+let triangles = Earcut.earcut(vertices, holes, dimensions)
+if Earcut.lastDeviation() > 1e-10 then printfn "self-intersecting or otherwise invalid"
+```
+
+Call it right after `earcut`, as the next call overwrites the result. This includes calls made by the convenience wrappers. <br>
+On .NET the result is kept per thread, so read it on the thread that called `earcut`, without an `await` in between.
+
+`Earcut.earcutWithDeviation` avoids both pitfalls by returning the triangles and their deviation together:
+
+```fsharp
+let result = Earcut.earcutWithDeviation(vertices, holes, dimensions)
+if result.deviation > 1e-10 then printfn "self-intersecting or otherwise invalid"
+let triangles = result.triangles
+```
+
 ## Input validation with `validate`
 
 The original JS library does not validate its input. This F# port adds an optional `validate` function
@@ -230,7 +250,7 @@ as in the original, so call `validate` first if you don't trust the input.
 
 ## Thread safety
 
-On .NET, calls to `earcut`, its convenience wrappers, and `refine` are **thread-safe**:
+On .NET, calls to `earcut`, its convenience wrappers, `lastDeviation` and `refine` are **thread-safe**:
 each thread caches its own internal `Workspace` containing the reusable scratch buffers.
 A workspace must never be shared between threads. Buffers grow on demand and are reused
 by subsequent calls on the same thread.

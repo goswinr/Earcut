@@ -15,6 +15,7 @@ together with the status line in [README.md](README.md) and add a changelog entr
 
 Versioning: the first three digits (e.g. `3.0.2`) track the upstream Mapbox Earcut version;
 trailing digits are the F# port's release number (`3.2.41` is the first release of upstream `3.2.4`).
+The first release of upstream `3.3.0` is plain `3.3.0`, because NuGet shortens `3.3.01` to `3.3.1`.
 See [CHANGELOG.md](CHANGELOG.md) - the build derives the package version from it via
 `Ionide.KeepAChangelog.Tasks`, so add a changelog entry under a new version heading when releasing.
 Until such a heading exists, local builds are still named after the last released version.
@@ -42,12 +43,11 @@ There are two parallel test suites; when porting an upstream test, add it to bot
   `dimensions` explicitly (`earcut(vertices, holes, 2)`); `refine` takes `dim` explicitly too.
 - [Test/test.fsx](Test/test.fsx) is the .NET port of the same tests, run with `dotnet fsi`. It
   `#load`s `Earcut.fs` directly, so it needs no prior build. It is not part of the Fable build;
-  thread-based tests are wrapped in `#if !FABLE_COMPILER`. It adds two .NET-only tests: nested
-  splits on a 256 KB stack and concurrent `earcut`/`refine` calls.
+  thread-based tests are wrapped in `#if !FABLE_COMPILER`. It adds three .NET-only tests: nested
+  splits on a 256 KB stack, concurrent `earcut`/`refine` calls and `lastDeviation` per thread.
 
-CI: [test.yml](.github/workflows/test.yml) runs only the JS suite (`dotnet fable --noCache` then
-`node Test/test.js`), [build.yml](.github/workflows/build.yml) only compiles the .NET library.
-Nothing in CI runs `Test/test.fsx`, so run it locally after any change to `Earcut.fs`.
+CI: [test.yml](.github/workflows/test.yml) runs both suites (`dotnet fable --noCache`, `node Test/test.js`,
+`dotnet fsi Test/test.fsx`), [build.yml](.github/workflows/build.yml) only compiles the .NET library.
 
 To run a subset of the JS suite, filter by test name: `node --test-name-pattern="issue219" Test/test.js`.
 The .NET script has no filter - to isolate one case, edit the `fixtureIds` loop or comment out
@@ -73,7 +73,7 @@ previous release, and how to rerun that comparison. Update it when a change affe
 
 In Claude Code on the web the container has Node but no .NET SDK, so
 [.claude/hooks/session-start.sh](.claude/hooks/session-start.sh) installs SDK 10 into
-`$HOME/.dotnet`, runs `dotnet tool restore`/`restore` and then `dotnet fable`. It runs
+`$HOME/.dotnet` (or Ubuntu's `dotnet-sdk-10.0` package if Microsoft's download host is blocked), runs `dotnet tool restore`/`restore` and then `dotnet fable`. It runs
 asynchronously, so at the very start of a session `dotnet` may not be on `PATH` yet - if a
 command fails with `dotnet: command not found`, wait and retry rather than reinstalling.
 
@@ -92,8 +92,8 @@ command fails with `dotnet: command not found`, wait and retry rather than reins
 - Correctness is checked via `Earcut.deviation` (relative area mismatch between triangulation
   and polygon), not exact triangle equality, because the algorithm trades correctness for speed.
 - Tests that do not come from upstream sit at the end of both files: the merge order of tied
-  holes, `validate` and `earcutTriangles`. The inline wrappers `earcutTrianglesFromMembersxy/XY`
-  are not emitted to JS, so only `test.fsx` covers them.
+  holes, `validate`, `earcutTriangles`, `earcutWithDeviation` and the reset of `lastDeviation`. The inline wrappers
+  `earcutTrianglesFromMembersxy/XY` are not emitted to JS, so only `test.fsx` covers them.
 - `Test/draw-in-Rhino*.fsx` and `Test/test-and-draw-in-Rhino.fsx` are manual visual-debugging
   scripts for Rhino with hard-coded local paths. They are not part of either suite. The `FAIL`
   list at the top of the latter describes old runs inside Rhino, not expected failures.
@@ -132,7 +132,7 @@ Fable, and passes it down as `ws`. This is what makes `earcut` and `refine` thre
 - When porting upstream code that adds module-level state, add a `Workspace` field instead. Never
   add a module-level `mutable`.
 - State left behind by a call must be reset at the start of the next one (see `steiners.Clear()`,
-  `ws.numBlocks <- 0`, the `gen` stamp in `refine`), as in upstream.
+  `ws.numBlocks <- 0`, `ws.ringsArea <- 0.0`, the `gen` stamp in `refine`), as in upstream.
 
 ### How upstream idioms map to the port
 
@@ -183,8 +183,11 @@ switch for this, so indexing goes through the internal `Arr` (arrays), `ILst` (`
   `float[]`, ...). The wrappers above likewise take any `IList` of points and of holes.
 - `validate(vertices, holeIndices, dimensions)` - throws `ArgumentException` on malformed input
   (NaN/Infinity, wrong length, bad hole ordering, holes larger than outer ring, etc.).
-- `deviation(...)` - triangulation correctness metric. `flatten(data)` - GeoJSON-shaped nested
-  array → `{| vertices; holes; dimensions |}`.
+- `deviation(...)` - triangulation correctness metric. `lastDeviation()` - the same for the last
+  `earcut` call on this thread, from the areas summed up in `ws.ringsArea` / `ws.earsArea`.
+- `earcutWithDeviation(vertices, holeIndices, dimensions)` - not in upstream, returns
+  `{| triangles; deviation |}` from `earcut` and `lastDeviation` in one call.
+- `flatten(data)` - GeoJSON-shaped nested array → `{| vertices; holes; dimensions |}`.
 
 Everything else in the file is `internal`. `earcut` and `refine` do not validate: malformed input
 (an empty hole, a hole index past the end, an odd coordinate count) throws
@@ -223,4 +226,4 @@ then differs between JS engines). Do not assume index-for-index equality for tha
   [LICENSE.md](LICENSE.md), after the MIT license of the port itself. `LICENSE.md` is packed into
   the NuGet package, keep it there when changing the packaging.
 - A release is a pushed git tag equal to the newest version heading in `CHANGELOG.md`. The release
-  workflow runs the JS suite, builds, fails if tag and changelog version differ, then pushes to NuGet.
+  workflow runs both suites, builds, fails if tag and changelog version differ, then pushes to NuGet.
