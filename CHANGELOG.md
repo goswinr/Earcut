@@ -8,7 +8,7 @@ The first three digits of the version number correspond to the original Mapbox E
 while the last digits indicate the release number of this F# port. So the version numbers do not follow Semantic Versioning.
 The first release for an original version ending in `.0` has no extra digit (`3.3.0`), because NuGet shortens `3.3.01` to `3.3.1`.
 
-## [3.3.0] - 2026-12-24
+## [3.3.0] - 2026-12-31
 ### Added
 - `lastDeviation()` returns the deviation of the last `earcut` call at almost no cost, because the areas are summed up during triangulation, porting Mapbox Earcut commit [e073001](https://github.com/mapbox/earcut/commit/e073001246c0f962745a9db64043ff69366d0ce2). On .NET the result is kept per thread.
 - `earcutWithDeviation` returns the triangles and their deviation together, so no other `earcut` call or thread switch can get in between. It is not in the original.
